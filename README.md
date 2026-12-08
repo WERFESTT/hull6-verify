@@ -2,6 +2,7 @@
 
 [![Lab](https://img.shields.io/badge/Lab-hull6.com-126cff)](https://hull6.com/)
 [![Workspace](https://img.shields.io/badge/Workspace-app.hull6.com-0f5ddd)](https://app.hull6.com/)
+[![Video](https://img.shields.io/badge/YouTube-65s%20Trace%20Audit-ff0000)](https://youtu.be/GZ5NMoE3rjQ)
 [![Docs](https://img.shields.io/badge/Docs-EN%20%7C%20RU%20%7C%20DE%20%7C%20ZH-2ea043)](https://hull6.com/docs/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776ab)](#quickstart-verify-an-archive-offline)
 
@@ -81,6 +82,7 @@ What `verify_archive.py` recomputes independently from raw evidence inside the Z
 
 ## Live Links & Documentation
 
+- **65-Second Trace Video (PhysX 19/19 vs MuJoCo Drop):** [https://youtu.be/GZ5NMoE3rjQ](https://youtu.be/GZ5NMoE3rjQ)
 - **Public Showcase & Overview:** [https://hull6.com/](https://hull6.com/)
 - **Interactive 3D Replay Demo (no sign-up):** [https://hull6.com/showcase/demo](https://hull6.com/showcase/demo)
 - **Engineering Workspace (submit custom objects & download archives):** [https://app.hull6.com/](https://app.hull6.com/)
