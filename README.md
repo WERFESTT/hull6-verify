@@ -1,0 +1,108 @@
+# HULL6 Verify — Offline Robotic Grasp Archive Verifier & Reference Bundles
+
+[![Lab](https://img.shields.io/badge/Lab-hull6.com-126cff)](https://hull6.com/)
+[![Workspace](https://img.shields.io/badge/Workspace-app.hull6.com-0f5ddd)](https://app.hull6.com/)
+[![Docs](https://img.shields.io/badge/Docs-EN%20%7C%20RU%20%7C%20DE%20%7C%20ZH-2ea043)](https://hull6.com/docs/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776ab)](#quickstart-verify-an-archive-offline)
+
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) is an independent robotic grasp verification and contact metrology laboratory (Eval-as-a-Service). It runs deterministic **500 Hz** full-cycle 5-finger grasp benchmarks on **NVIDIA Isaac Sim 6.2.0 (GPU PhysX, TGS solver)** paired with an independent **MuJoCo 3.12.0** cross-engine contact audit (`CROSS_ENGINE.json`), producing fail-closed 8-diagnostic acceptance passports and offline-verifiable ZIP archives.
+
+This public repository contains **zero server secrets and zero proprietary solver code**. It provides:
+
+1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
+2. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.1.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
+3. **Public input object schema example** (`examples/sample_object_descriptor.json`).
+
+> **Scope & honesty boundary:** HULL6 provides digital simulation verification only. Passing digital simulation criteria does not claim real-hardware equivalence or third-party physical certification.
+
+---
+
+## Why Cross-Engine Contact Verification Matters
+
+Single-engine robotic grasp benchmarks frequently suffer from solver-specific contact artifacts: one physics engine reports a stable hold while a second independent solver shows contact loss or slip on the exact same trajectory.
+
+In **Reference Case 1** (`hull6_ref_case1_physx19_mujoco_drop.zip`, attached to [Releases](../../releases)):
+
+| Engine / Metric | Result (12,364 steps @ 500 Hz) |
+| --- | --- |
+| **Isaac Sim / GPU PhysX (TGS)** | `19/19` full-cycle criteria **passed**, `held = true`, peak tilt **`0.46°`** |
+| **MuJoCo 3.12.0 (independent audit)** | `held = false`, peak tilt **`114.02°`** |
+| **Cross-Engine Risk Verdict** | **`critical`** (`hold_disagreement`) |
+| **First Divergence Step** | **Step `5049` (`t = 10.098 s`)**, `hb_thumb_distal_pad`, `Fn` diff **`100.0%`** |
+| **Archive SHA-256 Integrity** | **30 / 30 files verified** (`CHECKSUMS.sha256`) |
+
+In **Reference Case 2** (`hull6_ref_case2_physics_fail_7of19.zip`, attached to [Releases](../../releases)):
+
+| Metric | Result (12,364 steps @ 500 Hz) |
+| --- | --- |
+| **19-Criterion Assessment** | **`7/19 passed`, `12 violated`** (`physics_fail`, fail-closed refusal) |
+| **PhysX vs MuJoCo** | Both engines drop (`held = [false, false]`), first force divergence at **Step `3432` (`t = 6.864 s`)** |
+| **Archive SHA-256 Integrity** | **30 / 30 files verified** (`CHECKSUMS.sha256`) |
+
+Lightweight summaries (`REPORT.md`, `ASSESSMENT_V2.json`, `CROSS_ENGINE.json`, `CHECKSUMS.sha256`) are browsable directly in [`examples/`](examples/). Full 20–24 MB archives (including `REPLAY/`, `CONTACT_EVENTS.jsonl`, `CROSS_PHYSX.jsonl`, `CROSS_MUJOCO.jsonl`) are attached to **GitHub Release `v0.1.0`**.
+
+---
+
+## Quickstart: Verify an Archive Offline
+
+Requires only **Python 3.10+** (no `pip install`, no network access):
+
+```bash
+git clone https://github.com/WERFESTT/hull6-verify.git
+cd hull6-verify
+
+# Download a full reference ZIP from Releases (v0.1.0), then verify offline:
+python3 verify_archive.py hull6_ref_case1_physx19_mujoco_drop.zip
+```
+
+Example output:
+
+```text
+HULL6 Archive Verification: VERIFIED OK
+  Archive:    hull6_ref_case1_physx19_mujoco_drop.zip
+  Checksums:  OK (30 files verified)
+  19 Criteria: OK (recomputed) | passed=19 violated=0 insufficient_data=0 not_applicable=0
+  Cross-Engine: OK (12364 steps @ 500 Hz, TGS) | held(PhysX,MuJoCo)=[True, False] | risk=critical (hold_disagreement)
+    First divergence: step 5049 (t=10.098 s), pad=hb_thumb_distal_pad, channel=Fn, diff=100.0%
+```
+
+For machine-readable CI/CD output, pass `--json`:
+
+```bash
+python3 verify_archive.py --json hull6_ref_case1_physx19_mujoco_drop.zip
+```
+
+What `verify_archive.py` recomputes independently from raw evidence inside the ZIP:
+1. **SHA-256 integrity** of every file listed in `CHECKSUMS.sha256` (fails closed on any modified or missing byte).
+2. **All 19 full-cycle grasp criteria** directly from `ASSESSMENT_INPUTS.json` (`verifiers/verify_criteria.py`), matched against `ASSESSMENT_V2.json`.
+3. **Step-aligned PhysX vs MuJoCo contact audit** directly from `CROSS_PHYSX.jsonl` & `CROSS_MUJOCO.jsonl` (`verifiers/cross_engine_evaluator.py`), matched against `CROSS_ENGINE.json`.
+
+---
+
+## Live Links & Documentation
+
+- **Public Showcase & Overview:** [https://hull6.com/](https://hull6.com/)
+- **Interactive 3D Replay Demo (no sign-up):** [https://hull6.com/showcase/demo](https://hull6.com/showcase/demo)
+- **Engineering Workspace (submit custom objects & download archives):** [https://app.hull6.com/](https://app.hull6.com/)
+- **Full Documentation (EN / RU / DE / zh-Hans):** [https://hull6.com/docs/](https://hull6.com/docs/)
+- **LLMs / Agent Index:** [https://hull6.com/llms.txt](https://hull6.com/llms.txt)
+- **Official Contact:** [contact@hull6.com](mailto:contact@hull6.com)
+
+---
+
+## Кратко по-русски
+
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) — независимая лаборатория цифровой верификации захвата 5-палой кистью (**NVIDIA Isaac Sim 6.2.0 GPU PhysX** + независимый кросс-движковый аудит **MuJoCo 3.12.0** на 500 Hz).
+
+Этот открытый репозиторий позволяет **офлайн и без установки зависимостей** (только стандартный Python 3) перепроверить любой скачанный ZIP-архив HULL6:
+- контрольные суммы `CHECKSUMS.sha256` всех файлов архива;
+- все 19 физических критериев полного цикла захвата (`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`);
+- пошаговое расхождение контактных сил между PhysX и MuJoCo (`CROSS_ENGINE.json`).
+
+В разделе [Releases](../../releases) приложены два реальных проверенных архива, включая эталонный случай, где PhysX засчитал `19/19 PASS` (наклон `0.46°`), а MuJoCo зафиксировал срыв захвата (`114.02°`, расхождение на шаге `5049`, `t = 10.098 s`).
+
+---
+
+## License
+
+The public offline verification scripts, tests, and schema examples in this repository are released under the [MIT License](LICENSE).

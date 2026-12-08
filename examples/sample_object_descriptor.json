@@ -1,0 +1,12 @@
+{
+  "declared_units": "m",
+  "declared_mass": "0.2",
+  "declared_material": "ceramic",
+  "dimensions_m": {"x": 0.08, "y": 0.08, "z": 0.1},
+  "collision_proxy": "box",
+  "scale": 1,
+  "descriptor_status": "descriptor_only",
+  "physical_parameters_qualified": false,
+  "value_origin": "illustrative_upload_fixture_not_a_measurement",
+  "engineering_use_requires_customer_measurement": true
+}
