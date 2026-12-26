@@ -6,13 +6,13 @@
 [![Docs](https://img.shields.io/badge/Docs-EN%20%7C%20RU%20%7C%20DE%20%7C%20ZH-2ea043)](https://hull6.com/docs/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776ab)](#quickstart-verify-an-archive-offline)
 
-**HULL6 Robotics** ([hull6.com](https://hull6.com/)) is an independent robotic grasp verification and contact metrology laboratory (Eval-as-a-Service). It runs deterministic **500 Hz** full-cycle 5-finger grasp benchmarks on **NVIDIA Isaac Sim 6.2.0 (GPU PhysX, TGS solver)** paired with an independent **MuJoCo 3.12.0** cross-engine contact audit (`CROSS_ENGINE.json`), producing fail-closed 8-diagnostic acceptance passports and offline-verifiable ZIP archives.
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) is an independent robotic grasp verification and contact metrology laboratory. It runs deterministic **500 Hz** full-cycle robotic grasp benchmarks across **HB-Arm R1** (27-DOF arm + 5-finger hand), **Franka Panda** (≤ 76 mm), **Wonik Allegro V3** (4-finger 20-DOF, ≤ 95 mm), and **HB-Cartesian R1** on **NVIDIA Isaac Sim 6.2.0 (GPU PhysX, TGS solver)** paired with an independent **MuJoCo 3.12.0** cross-engine contact audit (`CROSS_ENGINE.json`), producing fail-closed 8-diagnostic acceptance passports and offline-verifiable ZIP archives.
 
 This public repository contains **zero server secrets and zero proprietary solver code**. It provides:
 
 1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
 2. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.1.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
-3. **Public input object schema example** (`examples/sample_object_descriptor.json`).
+3. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
 
 > **Scope & honesty boundary:** HULL6 provides digital simulation verification only. Passing digital simulation criteria does not claim real-hardware equivalence or third-party physical certification.
 
@@ -94,7 +94,7 @@ What `verify_archive.py` recomputes independently from raw evidence inside the Z
 
 ## Кратко по-русски
 
-**HULL6 Robotics** ([hull6.com](https://hull6.com/)) — независимая лаборатория цифровой верификации захвата 5-палой кистью (**NVIDIA Isaac Sim 6.2.0 GPU PhysX** + независимый кросс-движковый аудит **MuJoCo 3.12.0** на 500 Hz).
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) — независимая лаборатория цифровой верификации роботизированного захвата (**HB-Arm R1**, **Franka Panda**, **Wonik Allegro V3**, **HB-Cartesian R1** на **NVIDIA Isaac Sim 6.2.0 GPU PhysX** + независимый кросс-движковый аудит **MuJoCo 3.12.0** на 500 Гц).
 
 Этот открытый репозиторий позволяет **офлайн и без установки зависимостей** (только стандартный Python 3) перепроверить любой скачанный ZIP-архив HULL6:
 - контрольные суммы `CHECKSUMS.sha256` всех файлов архива;
