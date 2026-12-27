@@ -11,8 +11,9 @@
 This public repository contains **zero server secrets and zero proprietary solver code**. It provides:
 
 1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
-2. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.1.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
-3. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
+2. **Zero-dependency ROS 2 `rosbag2` converter** (`rosbag2_to_hull6.py`) that converts `.mcap` (uncompressed / `zstd` / `lz4`), `.db3`, or split `rosbag2` folders locally into HULL6 `manifest.json` + `trace.jsonl` bound to your `robot.urdf`.
+3. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.1.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
+4. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
 
 > **Scope & honesty boundary:** HULL6 provides digital simulation verification only. Passing digital simulation criteria does not claim real-hardware equivalence or third-party physical certification.
 
@@ -80,6 +81,25 @@ What `verify_archive.py` recomputes independently from raw evidence inside the Z
 
 ---
 
+## Quickstart: Convert a ROS 2 `rosbag2` Recording Locally
+
+No `rclpy`, `rosbags`, or third-party `pip` packages are required — only Python 3.10+ (and system `zstd`/`lz4` if your `.mcap` chunks are compressed):
+
+```bash
+# 1. Inspect topics and joint names in a .mcap, .db3, or rosbag2 folder:
+python3 rosbag2_to_hull6.py ./my_rosbag2/ --inspect
+
+# 2. Convert to HULL6 manifest.json + trace.jsonl bound to your robot.urdf:
+python3 rosbag2_to_hull6.py ./my_rosbag2/ \
+  --urdf ./robot.urdf \
+  --command-topic /joint_commands \
+  --out-dir ./hull6_recording
+```
+
+The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geometry_msgs/msg/WrenchStamped` force topics and hold flags), checks moving joint units against `robot.urdf`, enforces HULL6 file/sample limits, and writes `manifest.json` + `trace.jsonl` locally so raw multi-gigabyte bags never leave your workstation.
+
+---
+
 ## Live Links & Documentation
 
 - **65-Second Trace Video (PhysX 19/19 vs MuJoCo Drop):** [https://youtu.be/GZ5NMoE3rjQ](https://youtu.be/GZ5NMoE3rjQ)
@@ -96,10 +116,11 @@ What `verify_archive.py` recomputes independently from raw evidence inside the Z
 
 **HULL6 Robotics** ([hull6.com](https://hull6.com/)) — независимая лаборатория цифровой верификации роботизированного захвата (**HB-Arm R1**, **Franka Panda**, **Wonik Allegro V3**, **HB-Cartesian R1** на **NVIDIA Isaac Sim 6.2.0 GPU PhysX** + независимый кросс-движковый аудит **MuJoCo 3.12.0** на 500 Гц).
 
-Этот открытый репозиторий позволяет **офлайн и без установки зависимостей** (только стандартный Python 3) перепроверить любой скачанный ZIP-архив HULL6:
+Этот открытый репозиторий позволяет **офлайн и без установки зависимостей** (только стандартный Python 3) перепроверить любой скачанный ZIP-архив HULL6 и конвертировать записи из ROS 2:
 - контрольные суммы `CHECKSUMS.sha256` всех файлов архива;
 - все 19 физических критериев полного цикла захвата (`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`);
-- пошаговое расхождение контактных сил между PhysX и MuJoCo (`CROSS_ENGINE.json`).
+- пошаговое расхождение контактных сил между PhysX и MuJoCo (`CROSS_ENGINE.json`);
+- локальную конвертацию записей ROS 2 `rosbag2` (`.mcap` со сжатием `zstd`/`lz4`, `.db3`, папки с `metadata.yaml`) в `manifest.json` + `trace.jsonl` скриптом `rosbag2_to_hull6.py`.
 
 В разделе [Releases](../../releases) приложены два реальных проверенных архива, включая эталонный случай, где PhysX засчитал `19/19 PASS` (наклон `0.46°`), а MuJoCo зафиксировал срыв захвата (`114.02°`, расхождение на шаге `5049`, `t = 10.098 s`).
 
