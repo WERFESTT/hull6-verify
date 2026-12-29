@@ -1,7 +1,7 @@
 # HULL6 Verify — Offline Robotic Grasp Archive Verifier & Reference Bundles
 
 [![Lab](https://img.shields.io/badge/Lab-hull6.com-126cff)](https://hull6.com/)
-[![Workspace](https://img.shields.io/badge/Workspace-app.hull6.com-0f5ddd)](https://app.hull6.com/)
+[![3D Demo](https://img.shields.io/badge/3D%20Replay-Interactive%20Demo-0f5ddd)](https://hull6.com/showcase/demo)
 [![Video](https://img.shields.io/badge/YouTube-65s%20Trace%20Audit-ff0000)](https://youtu.be/GZ5NMoE3rjQ)
 [![Docs](https://img.shields.io/badge/Docs-EN%20%7C%20RU%20%7C%20DE%20%7C%20ZH-2ea043)](https://hull6.com/docs/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776ab)](#quickstart-verify-an-archive-offline)
@@ -12,7 +12,7 @@ This public repository contains **zero server secrets and zero proprietary solve
 
 1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
 2. **Zero-dependency ROS 2 `rosbag2` converter** (`rosbag2_to_hull6.py`) that converts `.mcap` (uncompressed / `zstd` / `lz4`), `.db3`, or split `rosbag2` folders locally into HULL6 `manifest.json` + `trace.jsonl` bound to your `robot.urdf`.
-3. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.1.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
+3. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.2.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
 4. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
 
 > **Scope & honesty boundary:** HULL6 provides digital simulation verification only. Passing digital simulation criteria does not claim real-hardware equivalence or third-party physical certification.
@@ -41,7 +41,7 @@ In **Reference Case 2** (`hull6_ref_case2_physics_fail_7of19.zip`, attached to [
 | **PhysX vs MuJoCo** | Both engines drop (`held = [false, false]`), first force divergence at **Step `3432` (`t = 6.864 s`)** |
 | **Archive SHA-256 Integrity** | **30 / 30 files verified** (`CHECKSUMS.sha256`) |
 
-Lightweight summaries (`REPORT.md`, `ASSESSMENT_V2.json`, `CROSS_ENGINE.json`, `CHECKSUMS.sha256`) are browsable directly in [`examples/`](examples/). Full 20–24 MB archives (including `REPLAY/`, `CONTACT_EVENTS.jsonl`, `CROSS_PHYSX.jsonl`, `CROSS_MUJOCO.jsonl`) are attached to **GitHub Release `v0.1.0`**.
+Lightweight summaries (`REPORT.md`, `ASSESSMENT_V2.json`, `CROSS_ENGINE.json`, `CHECKSUMS.sha256`) are browsable directly in [`examples/`](examples/). Full 20–24 MB archives (including `REPLAY/`, `CONTACT_EVENTS.jsonl`, `CROSS_PHYSX.jsonl`, `CROSS_MUJOCO.jsonl`) are attached to **GitHub Release `v0.2.0`**.
 
 ---
 
@@ -53,7 +53,7 @@ Requires only **Python 3.10+** (no `pip install`, no network access):
 git clone https://github.com/WERFESTT/hull6-verify.git
 cd hull6-verify
 
-# Download a full reference ZIP from Releases (v0.1.0), then verify offline:
+# Download a full reference ZIP from Releases (v0.2.0), then verify offline:
 python3 verify_archive.py hull6_ref_case1_physx19_mujoco_drop.zip
 ```
 
@@ -105,10 +105,23 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 - **65-Second Trace Video (PhysX 19/19 vs MuJoCo Drop):** [https://youtu.be/GZ5NMoE3rjQ](https://youtu.be/GZ5NMoE3rjQ)
 - **Public Showcase & Overview:** [https://hull6.com/](https://hull6.com/)
 - **Interactive 3D Replay Demo (no sign-up):** [https://hull6.com/showcase/demo](https://hull6.com/showcase/demo)
-- **Engineering Workspace (submit custom objects & download archives):** [https://app.hull6.com/](https://app.hull6.com/)
 - **Full Documentation (EN / RU / DE / zh-Hans):** [https://hull6.com/docs/](https://hull6.com/docs/)
 - **LLMs / Agent Index:** [https://hull6.com/llms.txt](https://hull6.com/llms.txt)
 - **Official Contact:** [contact@hull6.com](mailto:contact@hull6.com)
+
+---
+
+## 中文简介
+
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) 是一个独立的机器人抓取数字验证与接触计量实验室，在 **500 Hz** 下对 **HB-Arm R1**、**Franka Panda**、**Wonik Allegro V3** 与 **HB-Cartesian R1** 执行确定性全周期抓取基准测试（**NVIDIA Isaac Sim 6.2.0 GPU PhysX** 搭配独立 **MuJoCo 3.12.0** 跨引擎接触审计）。
+
+本公开仓库**无需安装第三方依赖**（仅需 Python 3.10+ 标准库），支持离线复验任意 HULL6 结果 ZIP 归档并在本地转换 ROS 2 录制数据：
+- 校验归档内全部文件的 `CHECKSUMS.sha256` 完整性；
+- 根据原始证据独立重算 19 项全周期抓取物理判据（`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`）；
+- 逐时间步复验 PhysX 与 MuJoCo 接触力分歧（`CROSS_ENGINE.json`）；
+- 使用 `rosbag2_to_hull6.py` 在本地将 ROS 2 `rosbag2`（含 `zstd`/`lz4` 压缩的 `.mcap`、`.db3` 或含 `metadata.yaml` 的目录）转换为与 `robot.urdf` 绑定的 `manifest.json` + `trace.jsonl`。
+
+[Releases](../../releases) 中附带两份真实参考归档，其中参考案例 1 完整记录了 PhysX 判定 `19/19 PASS`（最大倾角 `0.46°`）、而 MuJoCo 判定物体滑落（`114.02°`，首次接触力分歧位于第 `5049` 步、`t = 10.098 s`）的跨引擎差异。免注册 3D 回放演示：[hull6.com/showcase/demo](https://hull6.com/showcase/demo)。
 
 ---
 
