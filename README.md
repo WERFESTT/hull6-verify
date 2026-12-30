@@ -3,6 +3,7 @@
 [![Lab](https://img.shields.io/badge/Lab-hull6.com-126cff)](https://hull6.com/)
 [![3D Demo](https://img.shields.io/badge/3D%20Replay-Interactive%20Demo-0f5ddd)](https://hull6.com/showcase/demo)
 [![Video](https://img.shields.io/badge/YouTube-65s%20Trace%20Audit-ff0000)](https://youtu.be/pq425z54w-g)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25773180.svg)](https://doi.org/10.5281/zenodo.25773180)
 [![Docs](https://img.shields.io/badge/Docs-EN%20%7C%20RU%20%7C%20DE%20%7C%20ZH-2ea043)](https://hull6.com/docs/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776ab)](#quickstart-verify-an-archive-offline)
 
@@ -103,6 +104,7 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 ## Live Links & Documentation
 
 - **65-Second Trace Video (PhysX 19/19 vs MuJoCo Drop):** [https://youtu.be/pq425z54w-g](https://youtu.be/pq425z54w-g)
+- **Archived Reference Dataset (Zenodo DOI):** [https://doi.org/10.5281/zenodo.25773180](https://doi.org/10.5281/zenodo.25773180)
 - **Public Showcase & Overview:** [https://hull6.com/](https://hull6.com/)
 - **Interactive 3D Replay Demo (no sign-up):** [https://hull6.com/showcase/demo](https://hull6.com/showcase/demo)
 - **Full Documentation (EN / RU / DE / zh-Hans):** [https://hull6.com/docs/](https://hull6.com/docs/)
