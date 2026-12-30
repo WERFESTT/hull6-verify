@@ -102,9 +102,19 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 
 ---
 
-## Live Links & Documentation
+## Live Links, Videos & Technical Writeups
 
-- **65-Second Trace Video (PhysX 19/19 vs MuJoCo Drop):** [https://youtu.be/pq425z54w-g](https://youtu.be/pq425z54w-g)
+### Videos (EN & ZH Subtitles)
+- **Video 1 (65s) — PhysX 19/19 Pass vs MuJoCo Step 5049 Drop:** [https://youtu.be/pq425z54w-g](https://youtu.be/pq425z54w-g)
+- **Video 2 (50s) — Parse ROS 2 `rosbag2` (`.mcap` / `.db3`) in Pure Python (MIT):** [https://youtu.be/j2GEAH1VsA4](https://youtu.be/j2GEAH1VsA4)
+- **Video 3 (60s) — 6-Scenario 500 Hz Grasp Stability Map in MuJoCo 3.12.0:** [https://youtu.be/yMBWPDxTHtI](https://youtu.be/yMBWPDxTHtI)
+
+### Technical Articles (EN / 中文)
+- **Cross-Engine 500 Hz Trace Audit (PhysX vs MuJoCo):** [English](https://dev.to/werfestt/why-a-1919-pass-in-isaac-sim-gpu-physx-still-dropped-the-object-in-mujoco-step-5049-500-hz-8ii) · [中文](https://dev.to/werfestt/wei-shi-yao-isaac-sim-gpu-physx-pan-ding-1919-tong-guo-mujoco-que-zai-di-5049-bu-diao-luo-wu-ti-500-hz-kua-yin-qing-jie-hong-dui-bi-yu-chi-xian-fu-yan-gong-ju--3i2m)
+- **Pure-Python ROS 2 `rosbag2` Converter (`rosbag2_to_hull6.py`):** [English](https://dev.to/werfestt/parsing-ros-2-rosbag2-mcap-and-db3-in-pure-python-without-rclpy-or-rosbags-29j5) · [中文](https://dev.to/werfestt/chun-python-ling-yi-lai-jie-xi-ros-2-rosbag2mcap-db3bing-an-urdf-xiao-yan-wu-li-dan-wei-mit-kai-yuan--3a1d)
+- **6-Scenario 500 Hz Grasp Stability Map (MuJoCo 3.12.0):** [English](https://dev.to/werfestt/beyond-one-nominal-pass-a-6-scenario-500-hz-grasp-stability-map-in-mujoco-3120-jkc) · [中文](https://dev.to/werfestt/dan-ci-fang-zhen-tong-guo-bu-gou-yong-mujoco-3120-zhong-de-6-chang-jing-500-hz-wu-zhi-zhua-qu-wen-ding-xing-tu-pu-4lol)
+
+### Datasets, Demo & Docs
 - **Archived Reference Dataset (Zenodo DOI):** [https://doi.org/10.5281/zenodo.25773180](https://doi.org/10.5281/zenodo.25773180)
 - **Hugging Face Dataset Mirror:** [https://huggingface.co/datasets/WERFESTT/hull6-cross-engine-grasp-verification](https://huggingface.co/datasets/WERFESTT/hull6-cross-engine-grasp-verification)
 - **Public Showcase & Overview:** [https://hull6.com/](https://hull6.com/)
