@@ -74,6 +74,10 @@ class RosbagConversionError(ValueError):
 class UrdfJointInfo:
     name: str
     kind: str
+    lower: float | None = None
+    upper: float | None = None
+    effort: float | None = None
+    velocity: float | None = None
 
     @property
     def units(self) -> tuple[str, str, str]:
@@ -130,7 +134,26 @@ def parse_urdf_moving_joints(urdf_bytes: bytes) -> dict[str, UrdfJointInfo]:
         if kind not in ALL_JOINT_TYPES:
             raise RosbagConversionError(f"urdf_joint_type_unsupported: {name}:{kind}")
         if kind in MOVING_JOINT_TYPES:
-            moving[name] = UrdfJointInfo(name=name, kind=kind)
+            limit_node = node.find("limit")
+            def _opt_float(attr: str) -> float | None:
+                if limit_node is None:
+                    return None
+                raw_val = limit_node.get(attr)
+                if raw_val is None or not raw_val.strip():
+                    return None
+                try:
+                    num = float(raw_val)
+                    return num if math.isfinite(num) else None
+                except ValueError:
+                    return None
+            moving[name] = UrdfJointInfo(
+                name=name,
+                kind=kind,
+                lower=_opt_float("lower"),
+                upper=_opt_float("upper"),
+                effort=_opt_float("effort"),
+                velocity=_opt_float("velocity"),
+            )
     if not moving:
         raise RosbagConversionError("urdf_no_moving_joints")
     return moving
@@ -334,6 +357,31 @@ def _read_mcap_string(buf: memoryview, pos: int) -> tuple[str, int]:
     return bytes(buf[pos : pos + length]).decode("utf-8", errors="replace"), pos + length
 
 
+def _decompress_zstd_ctypes(compressed: bytes, expected_size: int) -> bytes | None:
+    """Bounded in-process zstd decode via system libzstd.so.1 (works in Landlock sandboxes)."""
+    import ctypes
+
+    for lib_name in ("libzstd.so.1", "libzstd.so"):
+        try:
+            lib = ctypes.CDLL(lib_name)
+            break
+        except OSError:
+            lib = None
+    if lib is None:
+        return None
+    lib.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+    lib.ZSTD_decompress.restype = ctypes.c_size_t
+    lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+    lib.ZSTD_isError.restype = ctypes.c_uint
+    dst = ctypes.create_string_buffer(expected_size)
+    rc = lib.ZSTD_decompress(dst, expected_size, compressed, len(compressed))
+    if lib.ZSTD_isError(rc):
+        raise RosbagConversionError("mcap_zstd_decode_failed")
+    if rc != expected_size:
+        raise RosbagConversionError(f"mcap_zstd_size_mismatch: got {rc}, expected {expected_size}")
+    return dst.raw
+
+
 def _decompress_bounded(codec: str, compressed: bytes, expected_size: int) -> bytes:
     if expected_size > MAX_MCAP_CHUNK_UNCOMPRESSED:
         raise RosbagConversionError(
@@ -351,6 +399,9 @@ def _decompress_bounded(codec: str, compressed: bytes, expected_size: int) -> by
             with dctx.stream_reader(io.BytesIO(compressed)) as reader:
                 out = reader.read(expected_size + 1)
         except ImportError:
+            ctypes_out = _decompress_zstd_ctypes(compressed, expected_size)
+            if ctypes_out is not None:
+                return ctypes_out
             zstd_bin = shutil.which("zstd")
             if not zstd_bin:
                 raise RosbagConversionError(
@@ -1175,6 +1226,305 @@ def _parse_joint_rename(items: list[str] | None) -> dict[str, str]:
     return mapping
 
 
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2 == 1:
+        return ordered[mid]
+    return 0.5 * (ordered[mid - 1] + ordered[mid])
+
+
+def audit_bag(
+    *,
+    bag_path: Path,
+    urdf_path: Path | None = None,
+    joint_topic: str | None = None,
+    time_source: str = "bag",
+    joint_rename: dict[str, str] | None = None,
+) -> dict:
+    """Run a zero-dependency local recording quality & URDF sanity audit."""
+    if time_source not in ("bag", "header"):
+        raise RosbagConversionError(f"invalid_time_source: {time_source}")
+
+    urdf_joints: dict[str, UrdfJointInfo] | None = None
+    if urdf_path is not None:
+        urdf_joints = parse_urdf_moving_joints(urdf_path.read_bytes())
+    rename_map = dict(joint_rename or {})
+
+    discovered_joint_topics: list[str] = []
+    joint_msgs_by_topic: dict[str, list[tuple[int, JointStateMsg]]] = {}
+    wrench_topics: set[str] = set()
+
+    for msg in iter_bag_messages(bag_path):
+        if msg.msg_type == "sensor_msgs/msg/JointState":
+            if joint_topic is None:
+                if msg.topic not in discovered_joint_topics:
+                    discovered_joint_topics.append(msg.topic)
+                if msg.topic == discovered_joint_topics[0] or msg.topic == "/joint_states":
+                    js = decode_joint_state(msg.data)
+                    ts = msg.log_time_ns if time_source == "bag" else js.header_stamp_ns
+                    joint_msgs_by_topic.setdefault(msg.topic, []).append((ts, js))
+            elif msg.topic == joint_topic:
+                js = decode_joint_state(msg.data)
+                ts = msg.log_time_ns if time_source == "bag" else js.header_stamp_ns
+                joint_msgs_by_topic.setdefault(msg.topic, []).append((ts, js))
+        elif msg.msg_type == "geometry_msgs/msg/WrenchStamped":
+            wrench_topics.add(msg.topic)
+
+    selected_topic = joint_topic
+    if selected_topic is None:
+        selected_topic = "/joint_states" if "/joint_states" in joint_msgs_by_topic else (
+            discovered_joint_topics[0] if discovered_joint_topics else None
+        )
+    if not selected_topic or not joint_msgs_by_topic.get(selected_topic):
+        raise RosbagConversionError("no_joint_state_messages_found")
+
+    series = joint_msgs_by_topic[selected_topic]
+    issues: list[dict[str, object]] = []
+    warnings: list[dict[str, object]] = []
+
+    # 1. Timestamp regularity, monotonicity, jitter & gaps
+    non_monotonic = 0
+    dts_s: list[float] = []
+    prev_ts: int | None = None
+    for ts, _ in series:
+        if prev_ts is not None:
+            diff = ts - prev_ts
+            if diff <= 0:
+                non_monotonic += 1
+            else:
+                dts_s.append(diff / 1e9)
+        prev_ts = ts
+
+    duration_s = (series[-1][0] - series[0][0]) / 1e9 if len(series) > 1 else 0.0
+    approx_hz = (len(series) - 1) / duration_s if duration_s > 0 and len(series) > 1 else None
+    dt_min_ms = min(dts_s) * 1000.0 if dts_s else None
+    dt_med_ms = _median(dts_s) * 1000.0 if dts_s else None
+    dt_max_ms = max(dts_s) * 1000.0 if dts_s else None
+    dt_cv: float | None = None
+    large_gaps = 0
+    if dts_s:
+        mean_dt = sum(dts_s) / len(dts_s)
+        var_dt = sum((x - mean_dt) ** 2 for x in dts_s) / len(dts_s)
+        dt_cv = math.sqrt(var_dt) / mean_dt if mean_dt > 0 else 0.0
+        med_dt = _median(dts_s)
+        if med_dt > 0:
+            large_gaps = sum(1 for x in dts_s if x > 3.0 * med_dt)
+
+    if non_monotonic > 0:
+        issues.append({"code": "non_monotonic_timestamps", "count": non_monotonic, "detail": f"{non_monotonic} non-increasing timestamps"})
+    if large_gaps > 0:
+        warnings.append({"code": "timestamp_gaps", "count": large_gaps, "detail": f"{large_gaps} sample gaps > 3x median dt"})
+    if dt_cv is not None and dt_cv > 0.25:
+        warnings.append({"code": "high_timestamp_jitter", "dt_cv": round(dt_cv, 4), "detail": f"timestamp jitter dt_cv={dt_cv:.3f} (>0.25)"})
+    elif dt_cv is not None and len(dts_s) >= 20 and dt_cv < 1e-4:
+        warnings.append({"code": "uniform_synthetic_timestamps", "dt_cv": round(dt_cv, 6), "detail": "uniform low-variance timestamp grid (verify hardware clock)"})
+
+    # 2. Joint values, non-finite check, sensor freezes, jumps, URDF limits & unit sanity
+    non_finite_count = 0
+    has_velocity = False
+    has_effort = False
+    bag_joint_names: list[str] = []
+    seen_bag_joints: set[str] = set()
+    joint_pos_min: dict[str, float] = {}
+    joint_pos_max: dict[str, float] = {}
+    joint_abs_eff_max: dict[str, float] = {}
+    joint_speed_samples: dict[str, list[float]] = {}
+    limit_violations: dict[str, int] = {}
+    effort_violations: dict[str, int] = {}
+    velocity_violations: dict[str, int] = {}
+
+    prev_vec: list[float] | None = None
+    prev_sample_ts: int | None = None
+    prev_pos_by_j: dict[str, float] = {}
+    freeze_streak = 0
+    freeze_runs = 0
+    max_freeze_len = 0
+    total_motion = 0.0
+
+    for ts, js in series:
+        cur_pos_by_j: dict[str, float] = {}
+        for idx, raw_name in enumerate(js.names):
+            jname = rename_map.get(raw_name, raw_name)
+            if jname not in seen_bag_joints:
+                seen_bag_joints.add(jname)
+                bag_joint_names.append(jname)
+            if idx < len(js.positions):
+                val = js.positions[idx]
+                if not math.isfinite(val):
+                    non_finite_count += 1
+                else:
+                    cur_pos_by_j[jname] = val
+                    joint_pos_min[jname] = min(joint_pos_min.get(jname, val), val)
+                    joint_pos_max[jname] = max(joint_pos_max.get(jname, val), val)
+                    if urdf_joints and jname in urdf_joints:
+                        uinfo = urdf_joints[jname]
+                        if uinfo.kind in ("revolute", "prismatic"):
+                            if (uinfo.lower is not None and val < uinfo.lower - 1e-4) or (
+                                uinfo.upper is not None and val > uinfo.upper + 1e-4
+                            ):
+                                limit_violations[jname] = limit_violations.get(jname, 0) + 1
+            if idx < len(js.velocities):
+                vval = js.velocities[idx]
+                if not math.isfinite(vval):
+                    non_finite_count += 1
+                else:
+                    has_velocity = True
+            if idx < len(js.efforts):
+                eval_ = js.efforts[idx]
+                if not math.isfinite(eval_):
+                    non_finite_count += 1
+                else:
+                    has_effort = True
+                    joint_abs_eff_max[jname] = max(joint_abs_eff_max.get(jname, 0.0), abs(eval_))
+                    if urdf_joints and jname in urdf_joints:
+                        eff_lim = urdf_joints[jname].effort
+                        if eff_lim is not None and eff_lim > 0 and abs(eval_) > eff_lim * 1.05:
+                            effort_violations[jname] = effort_violations.get(jname, 0) + 1
+
+        # Speed & jump tracking
+        if prev_sample_ts is not None and ts > prev_sample_ts:
+            dt = (ts - prev_sample_ts) / 1e9
+            for jname, val in cur_pos_by_j.items():
+                if jname in prev_pos_by_j:
+                    dq = abs(val - prev_pos_by_j[jname])
+                    total_motion += dq
+                    spd = dq / dt
+                    joint_speed_samples.setdefault(jname, []).append(spd)
+                    if urdf_joints and jname in urdf_joints:
+                        vlim = urdf_joints[jname].velocity
+                        if vlim is not None and vlim > 0 and spd > vlim * 1.05:
+                            velocity_violations[jname] = velocity_violations.get(jname, 0) + 1
+
+        # Freeze detection (consecutive identical full joint position vectors)
+        cur_vec = [cur_pos_by_j[j] for j in bag_joint_names if j in cur_pos_by_j]
+        if prev_vec is not None and cur_vec and len(cur_vec) == len(prev_vec) and cur_vec == prev_vec:
+            freeze_streak += 1
+            if freeze_streak == 3:  # 4 identical samples in a row (prev + 3 repeats)
+                freeze_runs += 1
+            if freeze_streak + 1 > max_freeze_len:
+                max_freeze_len = freeze_streak + 1
+        else:
+            freeze_streak = 0
+        prev_vec = cur_vec
+        prev_sample_ts = ts
+        prev_pos_by_j = cur_pos_by_j
+
+    if total_motion <= 1e-6:
+        # Whole recording is static — don't falsely flag freeze runs on a static hold,
+        # flag as a single static_recording warning instead.
+        freeze_runs = 0
+        max_freeze_len = 0
+        if len(series) >= 4:
+            warnings.append({"code": "static_joint_positions", "detail": "joint positions did not move across recording"})
+    elif freeze_runs > 0:
+        issues.append({"code": "sensor_freeze", "runs": freeze_runs, "max_samples": max_freeze_len, "detail": f"{freeze_runs} sensor freeze(s), longest {max_freeze_len} consecutive identical samples"})
+
+    if non_finite_count > 0:
+        issues.append({"code": "non_finite_values", "count": non_finite_count, "detail": f"{non_finite_count} NaN/Inf joint values"})
+
+    # Jump detection (spikes > max(10x median speed, floor))
+    jump_count = 0
+    for jname, speeds in joint_speed_samples.items():
+        if len(speeds) < 5:
+            continue
+        med_spd = _median(speeds)
+        kind = urdf_joints[jname].kind if (urdf_joints and jname in urdf_joints) else "revolute"
+        floor = 1.0 if kind == "prismatic" else 5.0
+        thresh = max(10.0 * med_spd, floor)
+        jump_count += sum(1 for s in speeds if s > thresh)
+    if jump_count > 0:
+        warnings.append({"code": "sudden_position_jumps", "count": jump_count, "detail": f"{jump_count} sudden position jump sample(s)"})
+
+    # Unit sanity: revolute joints exceeding 2*pi + 0.5 strongly suggest degrees instead of radians
+    unit_suspect_joints: list[str] = []
+    for jname in bag_joint_names:
+        kind = urdf_joints[jname].kind if (urdf_joints and jname in urdf_joints) else "revolute"
+        if kind == "revolute":
+            max_abs = max(abs(joint_pos_min.get(jname, 0.0)), abs(joint_pos_max.get(jname, 0.0)))
+            if max_abs > (2.0 * math.pi + 0.5):
+                unit_suspect_joints.append(jname)
+    if unit_suspect_joints:
+        issues.append({
+            "code": "suspected_degree_units",
+            "joints": unit_suspect_joints,
+            "detail": f"revolute joint(s) exceed 2*pi rad (degrees instead of radians?): {', '.join(unit_suspect_joints[:8])}",
+        })
+
+    matched_joints: list[str] = []
+    unmatched_bag_joints: list[str] = []
+    missing_urdf_joints: list[str] = []
+    if urdf_joints is not None:
+        matched_joints = [j for j in urdf_joints if j in seen_bag_joints]
+        unmatched_bag_joints = [j for j in bag_joint_names if j not in urdf_joints]
+        missing_urdf_joints = [j for j in urdf_joints if j not in seen_bag_joints]
+        if not matched_joints:
+            issues.append({"code": "urdf_no_matched_joints", "detail": "zero bag joints matched URDF moving joints (check --joint-map)"})
+        if limit_violations:
+            issues.append({"code": "urdf_position_limit_exceeded", "joints": limit_violations, "detail": f"position limit exceeded on {len(limit_violations)} joint(s)"})
+        if effort_violations:
+            warnings.append({"code": "urdf_effort_limit_exceeded", "joints": effort_violations, "detail": f"effort limit exceeded on {len(effort_violations)} joint(s)"})
+        if velocity_violations:
+            warnings.append({"code": "urdf_velocity_limit_exceeded", "joints": velocity_violations, "detail": f"velocity limit exceeded on {len(velocity_violations)} joint(s)"})
+
+    missing_channels: list[str] = []
+    if not has_velocity:
+        missing_channels.append("velocity")
+    if not has_effort:
+        missing_channels.append("effort")
+    if not wrench_topics:
+        missing_channels.append("wrench_force_torque")
+
+    status = "issues_found" if issues else ("warnings" if warnings else "clean")
+    return {
+        "schema_version": "hull6.local_trace_audit/v1",
+        "status": status,
+        "bag": str(bag_path),
+        "urdf": str(urdf_path) if urdf_path is not None else None,
+        "joint_topic": selected_topic,
+        "samples": len(series),
+        "duration_s": round(duration_s, 6),
+        "approx_hz": round(approx_hz, 3) if approx_hz is not None else None,
+        "timing": {
+            "non_monotonic_count": non_monotonic,
+            "large_gap_count": large_gaps,
+            "dt_min_ms": round(dt_min_ms, 3) if dt_min_ms is not None else None,
+            "dt_median_ms": round(dt_med_ms, 3) if dt_med_ms is not None else None,
+            "dt_max_ms": round(dt_max_ms, 3) if dt_max_ms is not None else None,
+            "dt_cv": round(dt_cv, 6) if dt_cv is not None else None,
+        },
+        "signal_quality": {
+            "non_finite_count": non_finite_count,
+            "sensor_freeze_runs": freeze_runs,
+            "sensor_freeze_max_samples": max_freeze_len,
+            "sudden_position_jumps": jump_count,
+            "unit_suspect_joints": unit_suspect_joints,
+        },
+        "channels": {
+            "position": bool(bag_joint_names),
+            "velocity": has_velocity,
+            "effort": has_effort,
+            "wrench_topics": sorted(wrench_topics),
+            "missing_for_full_contact_audit": missing_channels,
+        },
+        "urdf_binding": (
+            {
+                "matched_joints": matched_joints,
+                "unmatched_bag_joints": unmatched_bag_joints,
+                "missing_urdf_joints": missing_urdf_joints,
+                "position_limit_violations": limit_violations,
+                "effort_limit_violations": effort_violations,
+                "velocity_limit_violations": velocity_violations,
+            }
+            if urdf_joints is not None
+            else None
+        ),
+        "issues": issues,
+        "warnings": warnings,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Convert ROS 2 rosbag2 (.mcap / .db3 / directory) to HULL6 manifest.json + trace.jsonl."
@@ -1184,6 +1534,11 @@ def main(argv: list[str] | None = None) -> int:
         "--inspect",
         action="store_true",
         help="List discovered topics, types, message counts, and joint names, then exit.",
+    )
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="Run a free local recording quality & URDF sanity audit (jitter, freezes, jumps, limits, units) and exit.",
     )
     parser.add_argument("--urdf", type=Path, help="Path to robot.urdf matching the recording.")
     parser.add_argument(
@@ -1272,6 +1627,38 @@ def main(argv: list[str] | None = None) -> int:
                     if "joint_names" in t:
                         print(f"    joints: {', '.join(t['joint_names'])}")
             return 0
+
+        if args.audit:
+            report = audit_bag(
+                bag_path=args.bag,
+                urdf_path=args.urdf,
+                joint_topic=args.joint_topic,
+                time_source=args.time_source,
+                joint_rename=_parse_joint_rename(args.joint_map),
+            )
+            if args.as_json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                hz_txt = f"{report['approx_hz']} Hz" if report["approx_hz"] is not None else "n/a"
+                t = report["timing"]
+                print(f"HULL6 local trace audit [{report['status'].upper()}]: {report['bag']}")
+                print(f"  Topic:   {report['joint_topic']} ({report['samples']} samples, {report['duration_s']}s, ~{hz_txt})")
+                print(f"  Timing:  dt_med={t['dt_median_ms']} ms, dt_cv={t['dt_cv']}, gaps={t['large_gap_count']}, non_monotonic={t['non_monotonic_count']}")
+                sq = report["signal_quality"]
+                print(f"  Signal:  freezes={sq['sensor_freeze_runs']} (max {sq['sensor_freeze_max_samples']}), jumps={sq['sudden_position_jumps']}, non_finite={sq['non_finite_count']}")
+                if report["urdf_binding"] is not None:
+                    ub = report["urdf_binding"]
+                    print(f"  URDF:    matched={len(ub['matched_joints'])}, unmatched={len(ub['unmatched_bag_joints'])}, missing={len(ub['missing_urdf_joints'])}, limit_violations={len(ub['position_limit_violations'])}")
+                if report["channels"]["missing_for_full_contact_audit"]:
+                    print(f"  Missing: {', '.join(report['channels']['missing_for_full_contact_audit'])}")
+                for item in report["issues"]:
+                    print(f"  [ISSUE]   {item['code']}: {item['detail']}")
+                for item in report["warnings"]:
+                    print(f"  [WARNING] {item['code']}: {item['detail']}")
+                print("  ---")
+                print("  Static local trace audit complete. For 500 Hz cross-engine contact verification,")
+                print("  failure-boundary search, and offline CI release gates (--network=none): https://hull6.com")
+            return 0 if report["status"] != "issues_found" else 1
 
         if args.urdf is None:
             parser.error("--urdf is required unless --inspect is set")

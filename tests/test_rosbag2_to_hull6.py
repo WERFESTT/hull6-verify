@@ -124,6 +124,55 @@ class Rosbag2ConverterTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(res.stdout)["samples"], 3)
 
+    def test_local_audit_mode_clean_and_defects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            urdf = root / "robot.urdf"
+            urdf.write_bytes(ROBOT_URDF)
+
+            t0 = 1_700_000_000_000_000_000
+            db_bad = root / "defects.db3"
+            conn = sqlite3.connect(db_bad)
+            conn.execute("CREATE TABLE topics (id INTEGER PRIMARY KEY, name TEXT, type TEXT, serialization_format TEXT, offered_qos_profiles TEXT)")
+            conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, topic_id INTEGER, timestamp INTEGER, data BLOB)")
+            conn.execute("INSERT INTO topics VALUES (1, '/joint_states', 'sensor_msgs/msg/JointState', 'cdr', '')")
+            rows = [
+                (0, 0.1, 0.01),
+                (20, 0.2, 0.02),
+                (20, 0.25, 0.02),   # non-monotonic
+                (40, 0.3, 0.02),    # freeze 1..5
+                (60, 0.3, 0.02),
+                (80, 0.3, 0.02),
+                (100, 0.3, 0.02),
+                (120, 0.3, 0.02),
+                (140, 45.0, 0.03),  # degrees instead of radians + > URDF upper limit
+            ]
+            for ms, p1, p2 in rows:
+                ts = t0 + ms * 1_000_000
+                conn.execute("INSERT INTO messages (topic_id, timestamp, data) VALUES (1, ?, ?)", (ts, _cdr_joint_state(ts, ["arm_pitch", "jaw_slide"], [p1, p2])))
+            conn.commit()
+            conn.close()
+
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "rosbag2_to_hull6.py"), str(db_bad), "--audit", "--urdf", str(urdf), "--json"],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 1)
+            report = json.loads(res.stdout)
+            self.assertEqual(report["status"], "issues_found")
+            codes = {item["code"] for item in report["issues"]}
+            self.assertTrue({"non_monotonic_timestamps", "sensor_freeze", "suspected_degree_units", "urdf_position_limit_exceeded"} <= codes)
+
+            # Human output must never leak private URLs or prices
+            res_txt = subprocess.run(
+                [sys.executable, str(ROOT / "rosbag2_to_hull6.py"), str(db_bad), "--audit", "--urdf", str(urdf)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(res_txt.returncode, 1)
+            self.assertIn("https://hull6.com", res_txt.stdout)
+            self.assertNotRegex(res_txt.stdout.lower(), r"[a-z0-9-]+\.hull6\.com")
+            self.assertNotIn("$", res_txt.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

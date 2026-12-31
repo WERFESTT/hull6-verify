@@ -8,12 +8,12 @@
 [![Docs](https://img.shields.io/badge/Docs-EN%20%7C%20RU%20%7C%20DE%20%7C%20ZH-2ea043)](https://hull6.com/docs/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776ab)](#quickstart-verify-an-archive-offline)
 
-**HULL6 Robotics** ([hull6.com](https://hull6.com/)) is an independent robotic grasp verification and contact metrology laboratory. It runs deterministic **500 Hz** full-cycle robotic grasp benchmarks across **HB-Arm R1** (27-DOF arm + 5-finger hand), **Franka Panda** (≤ 76 mm), **Wonik Allegro V3** (4-finger 20-DOF, ≤ 95 mm), and **HB-Cartesian R1** on **NVIDIA Isaac Sim 6.2.0 (GPU PhysX, TGS solver)** paired with an independent **MuJoCo 3.12.0** cross-engine contact audit (`CROSS_ENGINE.json`), producing fail-closed 8-diagnostic acceptance passports and offline-verifiable ZIP archives.
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) is an independent robotic grasp verification and contact metrology laboratory. It runs deterministic **500 Hz** full-cycle robotic grasp benchmarks across **HB-Arm R1** (27-DOF arm + 5-finger hand), **Franka Panda** (≤ 76 mm), and **Wonik Allegro V3** (4-finger 20-DOF, ≤ 95 mm) on **NVIDIA Isaac Sim 6.2.0 (GPU PhysX, TGS solver)** paired with an independent **MuJoCo 3.12.0** cross-engine contact audit (`CROSS_ENGINE.json`), producing fail-closed 8-diagnostic acceptance passports, offline-verifiable ZIP archives (including Regulation (EU) 2023/1230 Annex IV digital addendum), and an air-gapped `--network=none` local container for CI release gates.
 
 This public repository contains **zero server secrets and zero proprietary solver code**. It provides:
 
 1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
-2. **Zero-dependency ROS 2 `rosbag2` converter** (`rosbag2_to_hull6.py`) that converts `.mcap` (uncompressed / `zstd` / `lz4`), `.db3`, or split `rosbag2` folders locally into HULL6 `manifest.json` + `trace.jsonl` bound to your `robot.urdf`.
+2. **Zero-dependency ROS 2 `rosbag2` local auditor & converter** (`rosbag2_to_hull6.py`) that runs a free local trace-hygiene audit (`--audit`: timestamp jitter/gaps, sensor freezes, step jumps, degrees-vs-radians mistakes, URDF joint limits, channel coverage) and converts `.mcap` (uncompressed / `zstd` / `lz4`), `.db3`, or split `rosbag2` folders locally into HULL6 `manifest.json` + `trace.jsonl`.
 3. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.2.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
 4. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
 
@@ -83,7 +83,7 @@ What `verify_archive.py` recomputes independently from raw evidence inside the Z
 
 ---
 
-## Quickstart: Convert a ROS 2 `rosbag2` Recording Locally
+## Quickstart: Audit & Convert a ROS 2 `rosbag2` Recording Locally
 
 No `rclpy`, `rosbags`, or third-party `pip` packages are required — only Python 3.10+ (and system `zstd`/`lz4` if your `.mcap` chunks are compressed):
 
@@ -91,12 +91,18 @@ No `rclpy`, `rosbags`, or third-party `pip` packages are required — only Pytho
 # 1. Inspect topics and joint names in a .mcap, .db3, or rosbag2 folder:
 python3 rosbag2_to_hull6.py ./my_rosbag2/ --inspect
 
-# 2. Convert to HULL6 manifest.json + trace.jsonl bound to your robot.urdf:
+# 2. Run a free local recording-quality & URDF sanity audit (0 uploads, 0 dependencies):
+python3 rosbag2_to_hull6.py ./my_rosbag2/ --audit --urdf ./robot.urdf
+# Add --json for machine-readable output (exit code 0 = clean/warnings, 1 = issues found).
+
+# 3. Convert to HULL6 manifest.json + trace.jsonl bound to your robot.urdf:
 python3 rosbag2_to_hull6.py ./my_rosbag2/ \
   --urdf ./robot.urdf \
   --command-topic /joint_commands \
   --out-dir ./hull6_recording
 ```
+
+The `--audit` mode checks timestamp regularity/jitter/gaps, non-monotonic clocks, sustained sensor freezes (`≥ 4` identical consecutive samples), sudden step jumps, suspected degrees-instead-of-radians unit mismatches, URDF position/velocity/effort limit violations, and missing force/effort channels — completely offline on your workstation. For full 500 Hz contact verification, adaptive failure-boundary search, and offline CI release gates (`--network=none`), see [hull6.com](https://hull6.com/).
 
 The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geometry_msgs/msg/WrenchStamped` force topics and hold flags), checks moving joint units against `robot.urdf`, enforces HULL6 file/sample limits, and writes `manifest.json` + `trace.jsonl` locally so raw multi-gigabyte bags never leave your workstation.
 
@@ -127,13 +133,13 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 
 ## 中文简介
 
-**HULL6 Robotics** ([hull6.com](https://hull6.com/)) 是一个独立的机器人抓取数字验证与接触计量实验室，在 **500 Hz** 下对 **HB-Arm R1**、**Franka Panda**、**Wonik Allegro V3** 与 **HB-Cartesian R1** 执行确定性全周期抓取基准测试（**NVIDIA Isaac Sim 6.2.0 GPU PhysX** 搭配独立 **MuJoCo 3.12.0** 跨引擎接触审计）。
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) 是一个独立的机器人抓取数字验证与接触计量实验室，在 **500 Hz** 下对 **HB-Arm R1**、**Franka Panda** 与 **Wonik Allegro V3** 执行确定性全周期抓取基准测试（**NVIDIA Isaac Sim 6.2.0 GPU PhysX** 搭配独立 **MuJoCo 3.12.0** 跨引擎接触审计）。
 
-本公开仓库**无需安装第三方依赖**（仅需 Python 3.10+ 标准库），支持离线复验任意 HULL6 结果 ZIP 归档并在本地转换 ROS 2 录制数据：
+本公开仓库**无需安装第三方依赖**（仅需 Python 3.10+ 标准库），支持离线复验任意 HULL6 结果 ZIP 归档，并在本地审计与转换 ROS 2 录制数据：
 - 校验归档内全部文件的 `CHECKSUMS.sha256` 完整性；
 - 根据原始证据独立重算 19 项全周期抓取物理判据（`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`）；
 - 逐时间步复验 PhysX 与 MuJoCo 接触力分歧（`CROSS_ENGINE.json`）；
-- 使用 `rosbag2_to_hull6.py` 在本地将 ROS 2 `rosbag2`（含 `zstd`/`lz4` 压缩的 `.mcap`、`.db3` 或含 `metadata.yaml` 的目录）转换为与 `robot.urdf` 绑定的 `manifest.json` + `trace.jsonl`。
+- 使用 `rosbag2_to_hull6.py --audit` 在本地免费检查 ROS 2 录制数据的时间戳抖动/缺口、传感器冻结、突变、角度/弧度单位错误与 URDF 限位越界，并可将 `.mcap`（`zstd`/`lz4`）、`.db3` 或目录转换为与 `robot.urdf` 绑定的 `manifest.json` + `trace.jsonl`。
 
 [Releases](../../releases) 中附带两份真实参考归档，其中参考案例 1 完整记录了 PhysX 判定 `19/19 PASS`（最大倾角 `0.46°`）、而 MuJoCo 判定物体滑落（`114.02°`，首次接触力分歧位于第 `5049` 步、`t = 10.098 s`）的跨引擎差异。免注册 3D 回放演示：[hull6.com/showcase/demo](https://hull6.com/showcase/demo)。
 
@@ -141,13 +147,13 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 
 ## Кратко по-русски
 
-**HULL6 Robotics** ([hull6.com](https://hull6.com/)) — независимая лаборатория цифровой верификации роботизированного захвата (**HB-Arm R1**, **Franka Panda**, **Wonik Allegro V3**, **HB-Cartesian R1** на **NVIDIA Isaac Sim 6.2.0 GPU PhysX** + независимый кросс-движковый аудит **MuJoCo 3.12.0** на 500 Гц).
+**HULL6 Robotics** ([hull6.com](https://hull6.com/)) — независимая лаборатория цифровой верификации роботизированного захвата (**HB-Arm R1**, **Franka Panda**, **Wonik Allegro V3** на **NVIDIA Isaac Sim 6.2.0 GPU PhysX** + независимый кросс-движковый аудит **MuJoCo 3.12.0** на 500 Гц).
 
-Этот открытый репозиторий позволяет **офлайн и без установки зависимостей** (только стандартный Python 3) перепроверить любой скачанный ZIP-архив HULL6 и конвертировать записи из ROS 2:
+Этот открытый репозиторий позволяет **офлайн и без установки зависимостей** (только стандартный Python 3) перепроверить любой скачанный ZIP-архив HULL6, а также локально проверить и конвертировать записи из ROS 2:
 - контрольные суммы `CHECKSUMS.sha256` всех файлов архива;
 - все 19 физических критериев полного цикла захвата (`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`);
 - пошаговое расхождение контактных сил между PhysX и MuJoCo (`CROSS_ENGINE.json`);
-- локальную конвертацию записей ROS 2 `rosbag2` (`.mcap` со сжатием `zstd`/`lz4`, `.db3`, папки с `metadata.yaml`) в `manifest.json` + `trace.jsonl` скриптом `rosbag2_to_hull6.py`.
+- бесплатную локальную проверку записей ROS 2 (`rosbag2_to_hull6.py --audit`: джиттер и пропуски меток времени, зависания датчиков, скачки, ошибки градусов/радиан и пределов URDF) и конвертацию `.mcap` (`zstd`/`lz4`), `.db3` и папок с `metadata.yaml` в `manifest.json` + `trace.jsonl`.
 
 В разделе [Releases](../../releases) приложены два реальных проверенных архива, включая эталонный случай, где PhysX засчитал `19/19 PASS` (наклон `0.46°`), а MuJoCo зафиксировал срыв захвата (`114.02°`, расхождение на шаге `5049`, `t = 10.098 s`).
 
