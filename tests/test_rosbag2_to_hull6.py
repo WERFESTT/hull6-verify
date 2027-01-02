@@ -173,6 +173,69 @@ class Rosbag2ConverterTests(unittest.TestCase):
             self.assertNotRegex(res_txt.stdout.lower(), r"[a-z0-9-]+\.hull6\.com")
             self.assertNotIn("$", res_txt.stdout)
 
+    def test_single_dead_encoder_per_joint_and_vs_command(self):
+        """Reproduces single stuck encoder (400 samples) while other joints move."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            t0 = 1_700_000_000_000_000_000
+            db_dead = root / "dead_encoder.db3"
+            conn = sqlite3.connect(db_dead)
+            conn.execute("CREATE TABLE topics (id INTEGER PRIMARY KEY, name TEXT, type TEXT, serialization_format TEXT, offered_qos_profiles TEXT)")
+            conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, topic_id INTEGER, timestamp INTEGER, data BLOB)")
+            conn.execute("INSERT INTO topics VALUES (1, '/joint_states', 'sensor_msgs/msg/JointState', 'cdr', '')")
+            conn.execute("INSERT INTO topics VALUES (2, '/joint_commands', 'sensor_msgs/msg/JointState', 'cdr', '')")
+            # 400 samples: j1..j3 move smoothly, j4 encoder is dead at 0.25 while commanded to move,
+            # j5 is intentionally parked at 0.0 (both measured and commanded stay constant at 0.0).
+            names = ["j1", "j2", "j3", "j4", "j5"]
+            for i in range(400):
+                ts = t0 + i * 10_000_000
+                cmd = [0.002 * i, -0.001 * i, 0.003 * i, 0.25 + 0.0015 * i, 0.0]
+                meas = [cmd[0], cmd[1], cmd[2], 0.25, 0.0]
+                conn.execute(
+                    "INSERT INTO messages (topic_id, timestamp, data) VALUES (1, ?, ?)",
+                    (ts, _cdr_joint_state(ts, names, meas)),
+                )
+                conn.execute(
+                    "INSERT INTO messages (topic_id, timestamp, data) VALUES (2, ?, ?)",
+                    (ts, _cdr_joint_state(ts, names, cmd)),
+                )
+            conn.commit()
+            conn.close()
+
+            # 1) Without --command-topic: full-vector freeze is 0, but per-joint flatlines catch j4 & j5 as warning
+            res_no_cmd = subprocess.run(
+                [sys.executable, str(ROOT / "rosbag2_to_hull6.py"), str(db_dead), "--audit", "--json"],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(res_no_cmd.returncode, 0)
+            rep_no_cmd = json.loads(res_no_cmd.stdout)
+            self.assertEqual(rep_no_cmd["signal_quality"]["sensor_freeze_runs"], 0)
+            pj_warn = rep_no_cmd["signal_quality"]["per_joint_freezes"]
+            self.assertIn("j4", pj_warn)
+            self.assertEqual(pj_warn["j4"]["max_samples"], 400)
+            self.assertIn("single_joint_freeze", {w["code"] for w in rep_no_cmd["warnings"]})
+
+            # 2) With --command-topic: j4 is confirmed as dead encoder (hard issue, exit 1),
+            #    while intentionally parked j5 (cmd also constant) produces ZERO false positives.
+            res_cmd = subprocess.run(
+                [
+                    sys.executable, str(ROOT / "rosbag2_to_hull6.py"), str(db_dead),
+                    "--audit", "--command-topic", "/joint_commands", "--json",
+                ],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(res_cmd.returncode, 1)
+            rep_cmd = json.loads(res_cmd.stdout)
+            self.assertEqual(rep_cmd["status"], "issues_found")
+            dead = rep_cmd["signal_quality"]["per_joint_freeze_vs_command"]
+            self.assertEqual(set(dead.keys()), {"j4"})
+            self.assertEqual(dead["j4"]["runs"], 1)
+            self.assertEqual(dead["j4"]["max_samples"], 400)
+            self.assertGreater(dead["j4"]["max_command_span"], 0.5)
+            self.assertEqual(rep_cmd["signal_quality"]["per_joint_freezes"], {})
+            self.assertIn("single_joint_freeze_vs_command", {i["code"] for i in rep_cmd["issues"]})
+            self.assertNotIn("single_joint_freeze", {w["code"] for w in rep_cmd["warnings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

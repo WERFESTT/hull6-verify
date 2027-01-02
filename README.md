@@ -95,6 +95,7 @@ python3 rosbag2_to_hull6.py ./my_rosbag2/ --inspect
 
 # 2. Run a free local recording-quality & URDF sanity audit (0 uploads, 0 dependencies):
 python3 rosbag2_to_hull6.py ./my_rosbag2/ --audit --urdf ./robot.urdf
+# Pass --command-topic /joint_commands to catch single dead encoders while ignoring intentionally parked joints.
 # Add --json for machine-readable output (exit code 0 = clean/warnings, 1 = issues found).
 
 # 3. Convert to HULL6 manifest.json + trace.jsonl bound to your robot.urdf:

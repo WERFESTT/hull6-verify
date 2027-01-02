@@ -1240,12 +1240,16 @@ def audit_bag(
     bag_path: Path,
     urdf_path: Path | None = None,
     joint_topic: str | None = None,
+    command_topic: str | None = None,
     time_source: str = "bag",
     joint_rename: dict[str, str] | None = None,
+    max_sync_skew_s: float = 0.02,
 ) -> dict:
     """Run a zero-dependency local recording quality & URDF sanity audit."""
     if time_source not in ("bag", "header"):
         raise RosbagConversionError(f"invalid_time_source: {time_source}")
+    if max_sync_skew_s < 0 or not math.isfinite(max_sync_skew_s):
+        raise RosbagConversionError("invalid_max_sync_skew_s")
 
     urdf_joints: dict[str, UrdfJointInfo] | None = None
     if urdf_path is not None:
@@ -1254,11 +1258,12 @@ def audit_bag(
 
     discovered_joint_topics: list[str] = []
     joint_msgs_by_topic: dict[str, list[tuple[int, JointStateMsg]]] = {}
+    command_series: list[tuple[int, JointStateMsg]] = []
     wrench_topics: set[str] = set()
 
     for msg in iter_bag_messages(bag_path):
         if msg.msg_type == "sensor_msgs/msg/JointState":
-            if joint_topic is None:
+            if joint_topic is None and msg.topic != command_topic:
                 if msg.topic not in discovered_joint_topics:
                     discovered_joint_topics.append(msg.topic)
                 if msg.topic == discovered_joint_topics[0] or msg.topic == "/joint_states":
@@ -1269,6 +1274,10 @@ def audit_bag(
                 js = decode_joint_state(msg.data)
                 ts = msg.log_time_ns if time_source == "bag" else js.header_stamp_ns
                 joint_msgs_by_topic.setdefault(msg.topic, []).append((ts, js))
+            if command_topic and msg.topic == command_topic:
+                js = decode_joint_state(msg.data)
+                ts = msg.log_time_ns if time_source == "bag" else js.header_stamp_ns
+                command_series.append((ts, js))
         elif msg.msg_type == "geometry_msgs/msg/WrenchStamped":
             wrench_topics.add(msg.topic)
 
@@ -1279,6 +1288,11 @@ def audit_bag(
         )
     if not selected_topic or not joint_msgs_by_topic.get(selected_topic):
         raise RosbagConversionError("no_joint_state_messages_found")
+    if command_topic and not command_series:
+        raise RosbagConversionError(f"command_topic_not_found: {command_topic}")
+    command_series.sort(key=lambda item: item[0])
+    max_skew_ns = int(round(max_sync_skew_s * 1_000_000_000))
+    cmd_cursor = [0]
 
     series = joint_msgs_by_topic[selected_topic]
     issues: list[dict[str, object]] = []
@@ -1342,6 +1356,36 @@ def audit_bag(
     freeze_runs = 0
     max_freeze_len = 0
     total_motion = 0.0
+    joint_total_motion: dict[str, float] = {}
+    active_joint_runs: dict[str, dict[str, object]] = {}
+    per_joint_cmd_freezes: dict[str, dict[str, object]] = {}
+    per_joint_unverified_freezes: dict[str, dict[str, object]] = {}
+
+    def _finalize_joint_run(jname: str, state: dict[str, object]) -> None:
+        run_len = int(state["len"])
+        if run_len < 4:
+            return
+        kind = urdf_joints[jname].kind if (urdf_joints and jname in urdf_joints) else "revolute"
+        cmd_tol = 1e-4 if kind == "prismatic" else 1e-3
+        cmd_count = int(state["cmd_count"])
+        cmd_min = state["cmd_min"]
+        cmd_max = state["cmd_max"]
+        if cmd_count >= 2 and isinstance(cmd_min, float) and isinstance(cmd_max, float):
+            cmd_span = cmd_max - cmd_min
+            if cmd_span > cmd_tol:
+                rec = per_joint_cmd_freezes.setdefault(
+                    jname, {"runs": 0, "max_samples": 0, "max_command_span": 0.0}
+                )
+                rec["runs"] = int(rec["runs"]) + 1
+                rec["max_samples"] = max(int(rec["max_samples"]), run_len)
+                rec["max_command_span"] = round(max(float(rec["max_command_span"]), cmd_span), 6)
+            return
+        if bool(state["other_moved"]):
+            rec = per_joint_unverified_freezes.setdefault(
+                jname, {"runs": 0, "max_samples": 0}
+            )
+            rec["runs"] = int(rec["runs"]) + 1
+            rec["max_samples"] = max(int(rec["max_samples"]), run_len)
 
     for ts, js in series:
         cur_pos_by_j: dict[str, float] = {}
@@ -1384,18 +1428,65 @@ def audit_bag(
                             effort_violations[jname] = effort_violations.get(jname, 0) + 1
 
         # Speed & jump tracking
-        if prev_sample_ts is not None and ts > prev_sample_ts:
-            dt = (ts - prev_sample_ts) / 1e9
+        moved_this_step: set[str] = set()
+        if prev_sample_ts is not None:
             for jname, val in cur_pos_by_j.items():
                 if jname in prev_pos_by_j:
                     dq = abs(val - prev_pos_by_j[jname])
+                    if val != prev_pos_by_j[jname]:
+                        moved_this_step.add(jname)
                     total_motion += dq
-                    spd = dq / dt
-                    joint_speed_samples.setdefault(jname, []).append(spd)
-                    if urdf_joints and jname in urdf_joints:
-                        vlim = urdf_joints[jname].velocity
-                        if vlim is not None and vlim > 0 and spd > vlim * 1.05:
-                            velocity_violations[jname] = velocity_violations.get(jname, 0) + 1
+                    joint_total_motion[jname] = joint_total_motion.get(jname, 0.0) + dq
+                    if ts > prev_sample_ts:
+                        dt = (ts - prev_sample_ts) / 1e9
+                        spd = dq / dt
+                        joint_speed_samples.setdefault(jname, []).append(spd)
+                        if urdf_joints and jname in urdf_joints:
+                            vlim = urdf_joints[jname].velocity
+                            if vlim is not None and vlim > 0 and spd > vlim * 1.05:
+                                velocity_violations[jname] = velocity_violations.get(jname, 0) + 1
+
+        # Pair optional commanded JointState for per-joint dead-encoder verification
+        cmd_pos_by_j: dict[str, float] = {}
+        if command_series:
+            if prev_sample_ts is not None and ts < prev_sample_ts:
+                cmd_cursor[0] = 0
+            cmd_msg = _nearest_sample(command_series, ts, max_skew_ns, cmd_cursor)
+            if isinstance(cmd_msg, JointStateMsg):
+                for idx, raw_name in enumerate(cmd_msg.names):
+                    jname = rename_map.get(raw_name, raw_name)
+                    if idx < len(cmd_msg.positions):
+                        cval = _finite_or_none(cmd_msg.positions[idx])
+                        if cval is not None:
+                            cmd_pos_by_j[jname] = cval
+
+        # Per-joint freeze tracking (catches a single dead encoder while other joints move)
+        for missing_j in list(active_joint_runs):
+            if missing_j not in cur_pos_by_j:
+                _finalize_joint_run(missing_j, active_joint_runs.pop(missing_j))
+        for jname, val in cur_pos_by_j.items():
+            cval = cmd_pos_by_j.get(jname)
+            other_moved_now = bool(moved_this_step - {jname})
+            st = active_joint_runs.get(jname)
+            if st is not None and st["val"] == val:
+                st["len"] = int(st["len"]) + 1
+                if other_moved_now:
+                    st["other_moved"] = True
+                if cval is not None:
+                    st["cmd_count"] = int(st["cmd_count"]) + 1
+                    st["cmd_min"] = cval if st["cmd_min"] is None else min(float(st["cmd_min"]), cval)
+                    st["cmd_max"] = cval if st["cmd_max"] is None else max(float(st["cmd_max"]), cval)
+            else:
+                if st is not None:
+                    _finalize_joint_run(jname, st)
+                active_joint_runs[jname] = {
+                    "val": val,
+                    "len": 1,
+                    "other_moved": False,
+                    "cmd_min": cval,
+                    "cmd_max": cval,
+                    "cmd_count": 1 if cval is not None else 0,
+                }
 
         # Freeze detection (consecutive identical full joint position vectors)
         cur_vec = [cur_pos_by_j[j] for j in bag_joint_names if j in cur_pos_by_j]
@@ -1411,15 +1502,48 @@ def audit_bag(
         prev_sample_ts = ts
         prev_pos_by_j = cur_pos_by_j
 
+    for jname, st in list(active_joint_runs.items()):
+        _finalize_joint_run(jname, st)
+
+    for jname, rec in per_joint_cmd_freezes.items():
+        rec["ever_moved"] = joint_total_motion.get(jname, 0.0) > 1e-6
+    for jname, rec in per_joint_unverified_freezes.items():
+        rec["ever_moved"] = joint_total_motion.get(jname, 0.0) > 1e-6
+
     if total_motion <= 1e-6:
-        # Whole recording is static — don't falsely flag freeze runs on a static hold,
-        # flag as a single static_recording warning instead.
+        # Whole recording is static — don't falsely flag full-vector freeze runs on a static hold,
+        # flag as a single static_recording warning instead (command-checked dead encoders still report).
         freeze_runs = 0
         max_freeze_len = 0
-        if len(series) >= 4:
+        per_joint_unverified_freezes.clear()
+        if len(series) >= 4 and not per_joint_cmd_freezes:
             warnings.append({"code": "static_joint_positions", "detail": "joint positions did not move across recording"})
     elif freeze_runs > 0:
         issues.append({"code": "sensor_freeze", "runs": freeze_runs, "max_samples": max_freeze_len, "detail": f"{freeze_runs} sensor freeze(s), longest {max_freeze_len} consecutive identical samples"})
+
+    if per_joint_cmd_freezes:
+        summary_txt = ", ".join(
+            f"{j} (max {info['max_samples']} samples, cmd delta={info['max_command_span']})"
+            for j, info in list(per_joint_cmd_freezes.items())[:8]
+        )
+        issues.append({
+            "code": "single_joint_freeze_vs_command",
+            "joints": per_joint_cmd_freezes,
+            "detail": f"joint encoder(s) stayed flat while commanded to move: {summary_txt}",
+        })
+    if per_joint_unverified_freezes:
+        summary_txt = ", ".join(
+            f"{j} (max {info['max_samples']} samples)"
+            for j, info in list(per_joint_unverified_freezes.items())[:8]
+        )
+        warnings.append({
+            "code": "single_joint_freeze",
+            "joints": per_joint_unverified_freezes,
+            "detail": (
+                f"per-joint flatline(s) while other joints moved "
+                f"(pass --command-topic to separate dead encoders from idle joints): {summary_txt}"
+            ),
+        })
 
     if non_finite_count > 0:
         issues.append({"code": "non_finite_values", "count": non_finite_count, "detail": f"{non_finite_count} NaN/Inf joint values"})
@@ -1483,6 +1607,7 @@ def audit_bag(
         "bag": str(bag_path),
         "urdf": str(urdf_path) if urdf_path is not None else None,
         "joint_topic": selected_topic,
+        "command_topic": command_topic,
         "samples": len(series),
         "duration_s": round(duration_s, 6),
         "approx_hz": round(approx_hz, 3) if approx_hz is not None else None,
@@ -1498,6 +1623,8 @@ def audit_bag(
             "non_finite_count": non_finite_count,
             "sensor_freeze_runs": freeze_runs,
             "sensor_freeze_max_samples": max_freeze_len,
+            "per_joint_freeze_vs_command": per_joint_cmd_freezes,
+            "per_joint_freezes": per_joint_unverified_freezes,
             "sudden_position_jumps": jump_count,
             "unit_suspect_joints": unit_suspect_joints,
         },
@@ -1633,8 +1760,10 @@ def main(argv: list[str] | None = None) -> int:
                 bag_path=args.bag,
                 urdf_path=args.urdf,
                 joint_topic=args.joint_topic,
+                command_topic=args.command_topic,
                 time_source=args.time_source,
                 joint_rename=_parse_joint_rename(args.joint_map),
+                max_sync_skew_s=args.max_sync_skew_s,
             )
             if args.as_json:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -1642,10 +1771,17 @@ def main(argv: list[str] | None = None) -> int:
                 hz_txt = f"{report['approx_hz']} Hz" if report["approx_hz"] is not None else "n/a"
                 t = report["timing"]
                 print(f"HULL6 local trace audit [{report['status'].upper()}]: {report['bag']}")
-                print(f"  Topic:   {report['joint_topic']} ({report['samples']} samples, {report['duration_s']}s, ~{hz_txt})")
+                cmd_txt = f", cmd={report['command_topic']}" if report.get("command_topic") else ""
+                print(f"  Topic:   {report['joint_topic']}{cmd_txt} ({report['samples']} samples, {report['duration_s']}s, ~{hz_txt})")
                 print(f"  Timing:  dt_med={t['dt_median_ms']} ms, dt_cv={t['dt_cv']}, gaps={t['large_gap_count']}, non_monotonic={t['non_monotonic_count']}")
                 sq = report["signal_quality"]
-                print(f"  Signal:  freezes={sq['sensor_freeze_runs']} (max {sq['sensor_freeze_max_samples']}), jumps={sq['sudden_position_jumps']}, non_finite={sq['non_finite_count']}")
+                pj_cmd = len(sq.get("per_joint_freeze_vs_command") or {})
+                pj_warn = len(sq.get("per_joint_freezes") or {})
+                print(
+                    f"  Signal:  full_freezes={sq['sensor_freeze_runs']} (max {sq['sensor_freeze_max_samples']}), "
+                    f"per_joint_cmd_dead={pj_cmd}, per_joint_flat={pj_warn}, "
+                    f"jumps={sq['sudden_position_jumps']}, non_finite={sq['non_finite_count']}"
+                )
                 if report["urdf_binding"] is not None:
                     ub = report["urdf_binding"]
                     print(f"  URDF:    matched={len(ub['matched_joints'])}, unmatched={len(ub['unmatched_bag_joints'])}, missing={len(ub['missing_urdf_joints'])}, limit_violations={len(ub['position_limit_violations'])}")
