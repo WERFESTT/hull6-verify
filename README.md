@@ -14,8 +14,9 @@ This public repository contains **zero server secrets and zero proprietary solve
 
 1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
 2. **Zero-dependency ROS 2 `rosbag2` local auditor & converter** (`rosbag2_to_hull6.py`) that runs a free local trace-hygiene audit (`--audit`: timestamp jitter/gaps, sensor freezes, step jumps, degrees-vs-radians mistakes, URDF joint limits, channel coverage) and converts `.mcap` (uncompressed / `zstd` / `lz4`), `.db3`, or split `rosbag2` folders locally into HULL6 `manifest.json` + `trace.jsonl`.
-3. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.2.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
-4. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
+3. **Zero-dependency URDF physics & inertia auditor** (`urdf_physics_audit.py`) that checks every link's 3×3 inertia tensor (positive definiteness and rigid-body triangle inequality via analytic eigenvalues), mass sanity, kinematic loops, zero joint axes, degrees-vs-radians limits, missing collision geometry, and broken mesh paths before launching a simulator.
+4. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.2.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
+5. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
 
 > **Scope & honesty boundary:** HULL6 provides digital simulation verification only. Passing digital simulation criteria does not claim real-hardware equivalence or third-party physical certification.
 
@@ -108,6 +109,25 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 
 ---
 
+## Quickstart: Audit a Robot URDF Before Simulation
+
+Catch solver-exploding inertia tensors, missing collision geometry, and unit mistakes locally in 1 second — pure Python 3.10+ stdlib only (no ROS 2, `urdfpy`, or `numpy`):
+
+```bash
+# Audit any robot URDF in one pass:
+python3 urdf_physics_audit.py ./robot.urdf
+
+# Resolve package:// mesh URIs and output machine-readable JSON for CI:
+python3 urdf_physics_audit.py ./robot.urdf --package-root my_robot=./src/my_robot --json
+```
+
+What `urdf_physics_audit.py` catches in one pass (exit code `0` = clean/warnings, `1` = hard physics/topology errors, `--strict` fails on warnings too):
+- **3×3 Inertia tensor physics:** analytic eigenvalues verifying strict positive definiteness ($\lambda_1 > 0$), rigid-body triangle inequality ($\lambda_1 + \lambda_2 \ge \lambda_3$), extreme anisotropy ratios, and tiny/zero moving masses.
+- **Topology & joints:** kinematic cycles, multiple parents, disconnected roots, zero-length `<axis xyz="0 0 0">`, inverted limits, missing effort/velocity caps, suspected degrees-instead-of-radians limits (`±180` vs `±π`), and broken `<mimic>` chains.
+- **Collision & mesh files:** moving links with `<visual>` but no `<collision>`, missing relative or `package://` mesh files, invalid primitive sizes, and suspicious millimeter-vs-meter scales.
+
+---
+
 ## Live Links, Videos & Technical Writeups
 
 ### Videos (EN & ZH Subtitles)
@@ -139,7 +159,8 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 - 校验归档内全部文件的 `CHECKSUMS.sha256` 完整性；
 - 根据原始证据独立重算 19 项全周期抓取物理判据（`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`）；
 - 逐时间步复验 PhysX 与 MuJoCo 接触力分歧（`CROSS_ENGINE.json`）；
-- 使用 `rosbag2_to_hull6.py --audit` 在本地免费检查 ROS 2 录制数据的时间戳抖动/缺口、传感器冻结、突变、角度/弧度单位错误与 URDF 限位越界，并可将 `.mcap`（`zstd`/`lz4`）、`.db3` 或目录转换为与 `robot.urdf` 绑定的 `manifest.json` + `trace.jsonl`。
+- 使用 `rosbag2_to_hull6.py --audit` 在本地免费检查 ROS 2 录制数据的时间戳抖动/缺口、传感器冻结、突变、角度/弧度单位错误与 URDF 限位越界，并可将 `.mcap`（`zstd`/`lz4`）、`.db3` 或目录转换为与 `robot.urdf` 绑定的 `manifest.json` + `trace.jsonl`；
+- 使用 `urdf_physics_audit.py` 在仿真前本地免费体检机器人 `URDF`（3×3 惯性张量正定性与刚体三角不等式特征值校验、质量与运动学拓扑回路、零转轴、角度/弧度限位误写、缺失碰撞体与损坏的网格路径）。
 
 [Releases](../../releases) 中附带两份真实参考归档，其中参考案例 1 完整记录了 PhysX 判定 `19/19 PASS`（最大倾角 `0.46°`）、而 MuJoCo 判定物体滑落（`114.02°`，首次接触力分歧位于第 `5049` 步、`t = 10.098 s`）的跨引擎差异。免注册 3D 回放演示：[hull6.com/showcase/demo](https://hull6.com/showcase/demo)。
 
@@ -153,7 +174,8 @@ The converter reads CDR-encoded `sensor_msgs/msg/JointState` (plus optional `geo
 - контрольные суммы `CHECKSUMS.sha256` всех файлов архива;
 - все 19 физических критериев полного цикла захвата (`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`);
 - пошаговое расхождение контактных сил между PhysX и MuJoCo (`CROSS_ENGINE.json`);
-- бесплатную локальную проверку записей ROS 2 (`rosbag2_to_hull6.py --audit`: джиттер и пропуски меток времени, зависания датчиков, скачки, ошибки градусов/радиан и пределов URDF) и конвертацию `.mcap` (`zstd`/`lz4`), `.db3` и папок с `metadata.yaml` в `manifest.json` + `trace.jsonl`.
+- бесплатную локальную проверку записей ROS 2 (`rosbag2_to_hull6.py --audit`: джиттер и пропуски меток времени, зависания датчиков, скачки, ошибки градусов/радиан и пределов URDF) и конвертацию `.mcap` (`zstd`/`lz4`), `.db3` и папок с `metadata.yaml` в `manifest.json` + `trace.jsonl`;
+- бесплатную локальную проверку физики описания робота перед симуляцией (`urdf_physics_audit.py`: проверка положительной определённости и неравенства треугольника 3×3 тензора инерции, нулевых масс и осей, пределов в градусах вместо радиан, отсутствующей геометрии столкновений и битых ссылок на 3D-файлы).
 
 В разделе [Releases](../../releases) приложены два реальных проверенных архива, включая эталонный случай, где PhysX засчитал `19/19 PASS` (наклон `0.46°`), а MuJoCo зафиксировал срыв захвата (`114.02°`, расхождение на шаге `5049`, `t = 10.098 s`).
 
