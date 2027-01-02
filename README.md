@@ -15,8 +15,9 @@ This public repository contains **zero server secrets and zero proprietary solve
 1. **Zero-dependency offline verification tools** (`verify_archive.py` + `verifiers/`) using only the Python 3 standard library.
 2. **Zero-dependency ROS 2 `rosbag2` local auditor & converter** (`rosbag2_to_hull6.py`) that runs a free local trace-hygiene audit (`--audit`: timestamp jitter/gaps, sensor freezes, step jumps, degrees-vs-radians mistakes, URDF joint limits, channel coverage) and converts `.mcap` (uncompressed / `zstd` / `lz4`), `.db3`, or split `rosbag2` folders locally into HULL6 `manifest.json` + `trace.jsonl`.
 3. **Zero-dependency URDF physics & inertia auditor** (`urdf_physics_audit.py`) that checks every link's 3×3 inertia tensor (positive definiteness and rigid-body triangle inequality via analytic eigenvalues), mass sanity, kinematic loops, zero joint axes, degrees-vs-radians limits, missing collision geometry, and broken mesh paths before launching a simulator.
-4. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.2.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
-5. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
+4. **Zero-dependency 3D mesh pre-simulation grasp auditor** (`mesh_grasp_audit.py`) that inspects `.stl` (binary/ASCII) and `.obj` parts locally for millimeter-vs-meter scale mistakes, open holes, non-manifold edges, inverted normals, degenerate triangles, off-center origins, and concave cavities that a single convex hull collider would seal shut.
+5. **Real, cryptographically verified reference outputs** (`examples/` + full ZIP archives attached to GitHub Releases `v0.2.0`), including a documented case where **PhysX passes 19/19 criteria while MuJoCo drops the object**.
+6. **Public input object schema examples** (`examples/sample_mesh_object_descriptor.json` with a closed watertight triangle mesh ready for physical runs, and `examples/sample_object_descriptor.json`).
 
 > **Scope & honesty boundary:** HULL6 provides digital simulation verification only. Passing digital simulation criteria does not claim real-hardware equivalence or third-party physical certification.
 
@@ -128,6 +129,25 @@ What `urdf_physics_audit.py` catches in one pass (exit code `0` = clean/warnings
 
 ---
 
+## Quickstart: Audit a 3D Part Mesh (`.stl` / `.obj`) Before Grasp Simulation
+
+Catch millimeter-vs-meter exports, open holes, inverted normals, and concave cavities locally in seconds — pure Python 3.10+ stdlib only (no `trimesh`, `numpy`, or `scipy`):
+
+```bash
+# Audit any .stl (binary or ASCII) or .obj 3D part locally:
+python3 mesh_grasp_audit.py ./part.stl
+
+# Machine-readable JSON output for CI pipelines (--strict fails on warnings too):
+python3 mesh_grasp_audit.py ./part.obj --json --strict
+```
+
+What `mesh_grasp_audit.py` catches in one pass:
+- **Watertightness & normal orientation:** open boundary edges (holes), non-manifold edges (3+ faces), inconsistent face winding, degenerate zero-area triangles, and inside-out closed meshes (negative signed volume).
+- **Scale & placement sanity:** exact bounding box dimensions, signed volume, center of mass, origin-far-from-geometry warnings, and suspected millimeter-instead-of-meter exports (`> 2 m`).
+- **Concavity detection:** computes dihedral reflex angles across manifold edges and warns when a single convex hull collider would seal handles, slots, or cavities and create phantom supports (requiring convex decomposition such as CoACD/V-HACD).
+
+---
+
 ## Live Links, Videos & Technical Writeups
 
 ### Videos (EN & ZH Subtitles)
@@ -160,7 +180,8 @@ What `urdf_physics_audit.py` catches in one pass (exit code `0` = clean/warnings
 - 根据原始证据独立重算 19 项全周期抓取物理判据（`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`）；
 - 逐时间步复验 PhysX 与 MuJoCo 接触力分歧（`CROSS_ENGINE.json`）；
 - 使用 `rosbag2_to_hull6.py --audit` 在本地免费检查 ROS 2 录制数据的时间戳抖动/缺口、传感器冻结、突变、角度/弧度单位错误与 URDF 限位越界，并可将 `.mcap`（`zstd`/`lz4`）、`.db3` 或目录转换为与 `robot.urdf` 绑定的 `manifest.json` + `trace.jsonl`；
-- 使用 `urdf_physics_audit.py` 在仿真前本地免费体检机器人 `URDF`（3×3 惯性张量正定性与刚体三角不等式特征值校验、质量与运动学拓扑回路、零转轴、角度/弧度限位误写、缺失碰撞体与损坏的网格路径）。
+- 使用 `urdf_physics_audit.py` 在仿真前本地免费体检机器人 `URDF`（3×3 惯性张量正定性与刚体三角不等式特征值校验、质量与运动学拓扑回路、零转轴、角度/弧度限位误写、缺失碰撞体与损坏的网格路径）；
+- 使用 `mesh_grasp_audit.py` 在抓取仿真前本地免费检查 `.stl`/`.obj` 3D 零件网格（闭合性/破洞、非流形边、法线反向、毫米/米单位误导出、质心偏移以及需要凸分解的凹面空腔检测）。
 
 [Releases](../../releases) 中附带两份真实参考归档，其中参考案例 1 完整记录了 PhysX 判定 `19/19 PASS`（最大倾角 `0.46°`）、而 MuJoCo 判定物体滑落（`114.02°`，首次接触力分歧位于第 `5049` 步、`t = 10.098 s`）的跨引擎差异。免注册 3D 回放演示：[hull6.com/showcase/demo](https://hull6.com/showcase/demo)。
 
@@ -175,7 +196,8 @@ What `urdf_physics_audit.py` catches in one pass (exit code `0` = clean/warnings
 - все 19 физических критериев полного цикла захвата (`ASSESSMENT_INPUTS.json` → `ASSESSMENT_V2.json`);
 - пошаговое расхождение контактных сил между PhysX и MuJoCo (`CROSS_ENGINE.json`);
 - бесплатную локальную проверку записей ROS 2 (`rosbag2_to_hull6.py --audit`: джиттер и пропуски меток времени, зависания датчиков, скачки, ошибки градусов/радиан и пределов URDF) и конвертацию `.mcap` (`zstd`/`lz4`), `.db3` и папок с `metadata.yaml` в `manifest.json` + `trace.jsonl`;
-- бесплатную локальную проверку физики описания робота перед симуляцией (`urdf_physics_audit.py`: проверка положительной определённости и неравенства треугольника 3×3 тензора инерции, нулевых масс и осей, пределов в градусах вместо радиан, отсутствующей геометрии столкновений и битых ссылок на 3D-файлы).
+- бесплатную локальную проверку физики описания робота перед симуляцией (`urdf_physics_audit.py`: проверка положительной определённости и неравенства треугольника 3×3 тензора инерции, нулевых масс и осей, пределов в градусах вместо радиан, отсутствующей геометрии столкновений и битых ссылок на 3D-файлы);
+- бесплатную локальную проверку 3D-деталей (`.stl` / `.obj`) перед симуляцией захвата (`mesh_grasp_audit.py`: замкнутость и дырки, вывернутые нормали, неверные единицы мм/м, центр масс и обнаружение вогнутых полостей/ручек, которые запечатает простая выпуклая оболочка).
 
 В разделе [Releases](../../releases) приложены два реальных проверенных архива, включая эталонный случай, где PhysX засчитал `19/19 PASS` (наклон `0.46°`), а MuJoCo зафиксировал срыв захвата (`114.02°`, расхождение на шаге `5049`, `t = 10.098 s`).
 
